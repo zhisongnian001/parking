@@ -1,0 +1,1591 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <title>WiFi室内导航系统 - AP定位+导航版（优化避障）</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        /* 原有样式保持不变，新增栅格可视化样式 */
+        .grid-layer-toggle {
+            position: fixed;
+            right: 16px;
+            top: 200px;
+            z-index: 800;
+            width: 40px;
+            height: 40px;
+            border-radius: 4px;
+            background: #fff;
+            box-shadow: 0 2px 6px rgba(0,0,0,.1);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            color: #333;
+            border: none;
+            outline: none;
+            transition: all .2s;
+        }
+        .grid-layer-toggle:hover {
+            background: #f5f5f5;
+        }
+        .grid-layer-toggle.active {
+            background: #3487ff;
+            color: #fff;
+        }
+        /* 原有样式省略... */
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Microsoft YaHei','Segoe UI',sans-serif; }
+        body { padding: 0; margin: 0; overflow: hidden; height: 100vh; background-color: #f5f5f5; }
+
+        .header { position: fixed; top: 0; left: 0; right: 0; height: 56px; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.1); z-index:1000; display:flex; align-items:center; padding:0 16px; }
+        .logo { display:flex; align-items:center; margin-right:20px; }
+        .logo-icon { color:#3487ff; font-size:24px; margin-right:8px; }
+        .logo-text { font-size:18px; font-weight:700; color:#333; }
+
+        .search-box { flex:1; max-width:600px; position:relative; }
+        .search-input { width:100%; height:38px; padding:0 16px 0 40px; border:1px solid #e5e5e5; border-radius:19px; font-size:14px; outline:none; transition:all .3s; }
+        .search-input:focus { border-color:#3487ff; box-shadow:0 0 0 2px rgba(52,135,255,.1); }
+        .search-icon { position:absolute; left:14px; top:50%; transform:translateY(-50%); color:#999; font-size:16px; }
+
+        .header-tools { display:flex; align-items:center; gap:20px; margin-left:20px; }
+        .header-tool { color:#333; font-size:14px; cursor:pointer; display:flex; align-items:center; gap:4px; }
+        .header-tool:hover { color:#3487ff; }
+
+        .main-container { position:relative; height:100vh; padding-top:56px; padding-bottom:50px; }
+
+        .side-panel { position:fixed; top:56px; left:0; bottom:50px; width:320px; background:#fff; box-shadow:1px 0 5px rgba(0,0,0,.1); z-index:900; transition:transform .3s; overflow-y:auto; padding-bottom:20px; }
+        .side-panel.collapsed { transform:translateX(-100%); }
+        .panel-header { padding:16px; border-bottom:1px solid #f0f0f0; display:flex; justify-content:space-between; align-items:center; }
+        .panel-title { font-size:16px; font-weight:600; color:#333; display:flex; align-items:center; gap:8px; }
+        .panel-collapse-btn { width:24px; height:24px; border-radius:50%; background:#f5f5f5; display:flex; align-items:center; justify-content:center; cursor:pointer; color:#666; }
+        .panel-collapse-btn:hover { background:#e5e5e5; }
+        .panel-content { padding:16px; }
+        .panel-section { margin-bottom:24px; }
+        .section-title { font-size:14px; color:#666; margin-bottom:12px; display:flex; align-items:center; gap:6px; }
+
+        .ap-list { list-style:none; }
+        .ap-item { padding:10px; border-bottom:1px solid #f5f5f5; font-size:13px; display:flex; justify-content:space-between; align-items:center; border-radius:6px; transition:background-color .2s; cursor:pointer; }
+        .ap-item:hover { background:#f9fafb; }
+        .ap-info { flex:1; }
+        .ap-ssid { color:#333; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:2px; }
+        .ap-mac { color:#666; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .ap-rssi { color:#e74c3c; padding:2px 6px; border-radius:3px; background:#fef0f0; margin-right:8px; }
+        .rssi-strong { color:#2ecc71; background:#f0fdf4; }
+        .rssi-medium { color:#f39c12; background:#fff7ed; }
+        .ap-actions { display:flex; gap:6px; }
+        .ap-action-btn { width:24px; height:24px; border-radius:4px; display:flex; align-items:center; justify-content:center; color:#666; transition:all .2s; }
+        .ap-action-btn:hover { background:#e5e5e5; color:#3487ff; }
+
+        .location-info { font-size:13px; color:#666; line-height:1.8; background:#f9fafb; padding:12px; border-radius:6px; }
+
+        .parking-list { list-style:none; max-height:200px; overflow-y:auto; }
+        .parking-item { padding:10px; border-radius:6px; background:#f9fafb; margin-bottom:8px; font-size:13px; display:flex; justify-content:space-between; align-items:center; cursor:pointer; transition:background-color .2s; }
+        .parking-item:hover { background:#f0f0f0; }
+        .parking-item.active { background:#e8f4ff; border-left:3px solid #3487ff; }
+        .parking-info { flex:1; }
+        .parking-name { font-weight:500; color:#333; margin-bottom:2px; }
+        .parking-desc { font-size:11px; color:#666; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .parking-actions { display:flex; gap:6px; }
+        .parking-action-btn { width:24px; height:24px; border-radius:4px; display:flex; align-items:center; justify-content:center; color:#666; transition:all .2s; }
+        .parking-action-btn:hover { background:#e5e5e5; color:#3487ff; }
+        .parking-action-btn.delete:hover { color:#e74c3c; }
+
+        .parking-note-input { width:100%; padding:8px 12px; border:1px solid #e5e5e5; border-radius:4px; font-size:13px; margin-bottom:10px; outline:none; }
+        .parking-note-input:focus { border-color:#3487ff; }
+
+        #map { width:100%; height:100%; }
+
+        .map-controls { position:fixed; right:16px; top:72px; z-index:800; display:flex; flex-direction:column; gap:8px; }
+        .map-control-btn { width:40px; height:40px; border-radius:4px; background:#fff; box-shadow:0 2px 6px rgba(0,0,0,.1); display:flex; align-items:center; justify-content:center; cursor:pointer; color:#333; border:none; outline:none; transition:all .2s; }
+        .map-control-btn:hover { background:#f5f5f5; }
+        .map-control-btn.active { background:#3487ff; color:#fff; }
+
+        .bottom-toolbar { position:fixed; bottom:0; left:0; right:0; height:50px; background:#fff; box-shadow:0 -1px 3px rgba(0,0,0,.1); z-index:900; display:flex; align-items:center; justify-content:space-between; padding:0 16px; }
+        .floor-controls { display:flex; align-items:center; gap:8px; }
+        .floor-label { font-size:14px; color:#666; }
+        .floor-selector { padding:6px 10px; border:1px solid #e5e5e5; border-radius:4px; font-size:14px; background:#fff; outline:none; }
+
+        .main-tools { display:flex; align-items:center; gap:12px; }
+        .tool-btn { padding:6px 14px; border-radius:20px; border:none; outline:none; font-size:14px; display:flex; align-items:center; gap:6px; cursor:pointer; transition:all .2s; }
+        .primary-btn { background:#3487ff; color:#fff; }
+        .primary-btn:hover { background:#2575e6; }
+        .primary-btn:disabled { background:#a0cfff; cursor:not-allowed; }
+        .secondary-btn { background:#f5f5f5; color:#333; }
+        .secondary-btn:hover { background:#e5e5e5; }
+
+        .status-toast { position:fixed; top:72px; left:50%; transform:translateX(-50%); padding:8px 16px; border-radius:20px; background:rgba(0,0,0,.7); color:#fff; font-size:14px; z-index:1000; display:none; }
+        .status-toast.show { display:block; animation:fadeInOut 3s ease-in-out; }
+        @keyframes fadeInOut { 0%{opacity:0}10%{opacity:1}90%{opacity:1}100%{opacity:0} }
+
+        .custom-scale { position:fixed; bottom:66px; left:16px; z-index:800; background:#fff; border-radius:3px; box-shadow:0 2px 6px rgba(0,0,0,.1); overflow:hidden; display:none; padding:4px 8px; font-size:12px; color:#666; }
+        .toggle-panel-btn { position:fixed; left:16px; top:72px; z-index:850; width:36px; height:36px; border-radius:4px; background:#fff; box-shadow:0 2px 6px rgba(0,0,0,.1); display:flex; align-items:center; justify-content:center; cursor:pointer; color:#333; display:none; }
+        .toggle-panel-btn.show { display:flex; }
+
+        .settings-row { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+        .settings-row label { font-size:12px; color:#666; width:90px; }
+        .small-input { padding:6px 8px; border:1px solid #e5e5e5; border-radius:4px; font-size:13px; }
+        .tiny { font-size:11px; color:#999; }
+        .vector-input { width:100%; height:80px; padding:8px; border:1px solid #e5e5e5; border-radius:4px; font-size:12px; resize:vertical; }
+    </style>
+</head>
+<body>
+    <header class="header" role="banner">
+        <div class="logo">
+            <i class="fas fa-map-marker-alt logo-icon" aria-hidden="true"></i>
+            <div class="logo-text">室内WiFi导航</div>
+        </div>
+        <div class="search-box">
+            <i class="fas fa-search search-icon" aria-hidden="true"></i>
+            <input aria-label="搜索位置、车位编号或AP名称" type="text" class="search-input" placeholder="搜索位置、车位编号、AP名称...">
+        </div>
+        <div class="header-tools" role="navigation" aria-label="工具">
+            <div class="header-tool" title="收藏"><i class="fas fa-star"></i><span>收藏</span></div>
+            <div class="header-tool" title="分享"><i class="fas fa-share-alt"></i><span>分享</span></div>
+            <div class="header-tool" title="帮助"><i class="fas fa-question-circle"></i><span>帮助</span></div>
+        </div>
+    </header>
+
+    <div class="main-container">
+        <div class="side-panel" id="sidePanel" aria-hidden="false">
+            <div class="panel-header">
+                <div class="panel-title"><i class="fas fa-wifi" style="color:#3487ff;"></i> WiFi信号定位</div>
+                <button class="panel-collapse-btn" id="collapsePanelBtn" title="折叠侧栏" aria-label="折叠侧栏"><i class="fas fa-chevron-left"></i></button>
+            </div>
+
+            <div class="panel-content">
+                <div class="panel-section">
+                    <div class="section-title"><i class="fas fa-signal" style="color:#666;"></i> 周围WiFi信号（AP）<span style="font-size:11px;color:#999;">点击定位，图标导航</span></div>
+                    <ul class="ap-list" id="apList" aria-live="polite">
+                        <li class="ap-item">未采集到WiFi信号</li>
+                    </ul>
+                </div>
+
+                <div class="panel-section">
+                    <div class="section-title"><i class="fas fa-info-circle" style="color:#666;"></i> 定位信息</div>
+                    <div class="location-info" id="locationInfo">
+                        定位状态：未定位<br>
+                        坐标位置：-,-<br>
+                        定位精度：-<br>
+                        当前楼层：-<br>
+                        车位状态：未保存<br>
+                        选中AP：无
+                    </div>
+                </div>
+
+                <div class="panel-section">
+                    <div class="section-title"><i class="fas fa-car" style="color:#666;"></i> 已保存车位（<span id="parkingCount">0</span>）</div>
+                    <input aria-label="车位备注" type="text" class="parking-note-input" id="parkingNoteInput" placeholder="输入车位备注（可选）">
+                    <ul class="parking-list" id="parkingList">
+                        <li class="ap-item">暂无保存的车位</li>
+                    </ul>
+                </div>
+
+                <div class="panel-section">
+                    <div class="section-title"><i class="fas fa-cog" style="color:#666;"></i> 地图 & 寻路 设置</div>
+                    <div class="settings-row">
+                        <label>栅格大小</label>
+                        <input id="cellSizeRange" type="range" min="4" max="32" value="8" />
+                        <div class="tiny" id="cellSizeLabel">8 px</div>
+                    </div>
+                    <div class="settings-row">
+                        <label>路径平滑</label>
+                        <input id="smoothingToggle" type="checkbox" checked />
+                        <div class="tiny" id="smoothingDesc">Catmull-Rom (granularity: 8)</div>
+                    </div>
+                    <div class="settings-row">
+                        <label>细化</label>
+                        <input id="smoothingGranularity" class="small-input" type="number" min="2" max="32" value="8" />
+                    </div>
+                    <div class="settings-row">
+                        <label>避障严格度</label>
+                        <input id="obstacleStrictness" type="range" min="1" max="5" value="3" />
+                        <div class="tiny" id="strictnessLabel">中等（3）</div>
+                    </div>
+
+                    <div style="margin-top:8px;">
+                        <label class="tiny">加载平面图 (PNG/JPEG)：</label>
+                        <input id="floorImageInput" type="file" accept="image/*" />
+                        <div class="tiny" style="margin-top:6px;color:#666;">可选：如果上传平面图，系统将从图像像素自动生成占据栅格（暗色为墙）</div>
+                    </div>
+
+                    <div style="margin-top:12px;">
+                        <label class="tiny">矢量墙 (JSON, 图层以地图坐标给出)：</label>
+                        <textarea id="vectorWallsInput" class="vector-input" placeholder='示例: [{"id":"w1","polygon":[[y,x],[y,x],...]}]'></textarea>
+                        <div style="display:flex; gap:8px; margin-top:6px;">
+                            <button id="applyVectorBtn" class="tool-btn secondary-btn">加载矢量墙</button>
+                            <button id="clearVectorBtn" class="tool-btn secondary-btn">清除矢量墙</button>
+                        </div>
+                        <div class="tiny" style="margin-top:6px;color:#666;">矢量墙优先于平面图；坐标单位与地图一致（x:0-150, y:0-200）</div>
+                    </div>
+
+                    <div style="margin-top:12px;">
+                        <label class="tiny">动态障碍 (API)</label>
+                        <div class="tiny" style="color:#666;">可通过 window.addDynamicObstacle(polygon, id) / window.removeDynamicObstacle(id) 动态添加/删除障碍并重规划</div>
+                    </div>
+                </div>
+
+                <div class="panel-section">
+                    <div class="section-title"><i class="fas fa-lightbulb" style="color:#666;"></i> 使用指南</div>
+                    <div style="font-size:12px;color:#666;line-height:1.6;">
+                        1. 选择当前楼层 → 点击「采集信号」获取WiFi数据<br>
+                        2. 采集完成后：<br>
+                        &nbsp;&nbsp;- 点击AP项 → 直接定位到信号源位置<br>
+                        &nbsp;&nbsp;- 点击「导航」图标 → 从当前位置导航到AP（会避开墙体与占据区）<br>
+                        3. 可上传楼层平面图或输入矢量墙以获得更精确的占据栅格<br>
+                        4. 通过侧栏设置调整栅格大小与平滑参数（性能 ↔ 精度）
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="map" role="application" aria-label="室内地图"></div>
+
+        <div class="map-controls" role="toolbar" aria-label="地图控制">
+            <button class="map-control-btn" title="放大" aria-label="放大"><i class="fas fa-plus"></i></button>
+            <button class="map-control-btn" title="缩小" aria-label="缩小"><i class="fas fa-minus"></i></button>
+            <button class="map-control-btn" id="centerMapBtn" title="回到当前位置" aria-label="回到当前位置"><i class="fas fa-location-arrow"></i></button>
+            <button class="map-control-btn" title="全屏" aria-label="全屏切换"><i class="fas fa-expand"></i></button>
+            <button class="map-control-btn" id="clearAPMarkersBtn" title="清除AP标记" aria-label="清除AP标记"><i class="fas fa-wifi-slash"></i></button>
+        </div>
+        <!-- 新增栅格可视化按钮 -->
+        <button class="grid-layer-toggle" id="gridLayerToggle" title="显示/隐藏栅格层" aria-label="栅格层切换">
+            <i class="fas fa-th"></i>
+        </button>
+
+        <div class="bottom-toolbar" role="contentinfo">
+            <div class="floor-controls">
+                <span class="floor-label">当前楼层：</span>
+                <select class="floor-selector" id="floorSelector" aria-label="选择楼层">
+                    <option value="-2">B2层</option>
+                    <option value="-1">B1层</option>
+                    <option value="1" selected>1层</option>
+                    <option value="2">2层</option>
+                    <option value="3">3层</option>
+                </select>
+            </div>
+
+            <div class="main-tools">
+                <button class="tool-btn secondary-btn" id="scanApBtn" title="采集信号"><i class="fas fa-wifi"></i> 采集信号</button>
+                <button class="tool-btn primary-btn" id="locateBtn" disabled title="开始定位"><i class="fas fa-crosshairs"></i> 开始定位</button>
+                <button class="tool-btn primary-btn" id="saveBtn" disabled title="保存车位"><i class="fas fa-save"></i> 保存车位</button>
+                <button class="tool-btn primary-btn" id="clearAllBtn" title="清空车位"><i class="fas fa-trash"></i> 清空车位</button>
+            </div>
+        </div>
+
+        <div class="status-toast" id="statusToast" role="status" aria-live="polite"></div>
+        <button class="toggle-panel-btn" id="togglePanelBtn" aria-hidden="true"><i class="fas fa-chevron-right"></i></button>
+        <div class="custom-scale" id="mapScale" aria-hidden="true"></div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // ================= 核心配置 =================
+        const CONFIG = {
+            MAP_BOUNDS: [[0, 0], [200, 150]], // [y1,x1] -> [y2,x2], 注意：map x ∈ [0,150], y ∈ [0,200]
+            MAP_UNITS: { width: 150, height: 200 },
+            AP_FINGERPRINT_DB: {
+                '1': [
+                    { mac: 'AA:BB:CC:00:11:22', rssiRange: [-55, -40], pos: [50, 80], name: 'AP-大厅' },
+                    { mac: 'DD:EE:FF:33:44:55', rssiRange: [-60, -45], pos: [120, 30], name: 'AP-北区' },
+                    { mac: '11:22:33:66:77:88', rssiRange: [-65, -50], pos: [160, 130], name: 'AP-南区' },
+                    { mac: '44:55:66:99:AA:BB', rssiRange: [-70, -55], pos: [180, 70], name: 'AP-出口' }
+                ],
+                '-1': [
+                    { mac: 'AA:BB:CC:00:11:23', rssiRange: [-58, -42], pos: [60, 90], name: 'AP-B1-1' },
+                    { mac: 'DD:EE:FF:33:44:56', rssiRange: [-62, -48], pos: [130, 40], name: 'AP-B1-2' }
+                ],
+                '-2': [
+                    { mac: 'AA:BB:CC:00:11:24', rssiRange: [-59, -43], pos: [70, 85], name: 'AP-B2-1' },
+                    { mac: 'DD:EE:FF:33:44:57', rssiRange: [-63, -49], pos: [140, 50], name: 'AP-B2-2' }
+                ],
+                '2': [
+                    { mac: 'AA:BB:CC:00:11:25', rssiRange: [-57, -41], pos: [40, 95], name: 'AP-2F-1' },
+                    { mac: 'DD:EE:FF:33:44:58', rssiRange: [-61, -47], pos: [110, 35], name: 'AP-2F-2' }
+                ],
+                '3': [
+                    { mac: 'AA:BB:CC:00:11:26', rssiRange: [-60, -44], pos: [55, 88], name: 'AP-3F-1' },
+                    { mac: 'DD:EE:FF:33:44:59', rssiRange: [-65, -51], pos: [125, 45], name: 'AP-3F-2' }
+                ]
+            },
+            // 避障配置
+            OBSTACLE: {
+                DEFAULT_STRICTNESS: 3, // 1-5，越高越严格
+                NUDGE_MAX_RADIUS: 12,   // 推离障碍的最大搜索半径 (cells)
+                LINE_CHECK_STEP: 5      // 线段碰撞检测的步长（像素）
+            }
+        };
+
+        // ================= 全局变量 =================
+        let map = null;
+        let userMarker = null;
+        let parkingMarkers = {};
+        let apMarkers = {};
+        let navigationRoute = null;
+        let navigationTargetMarker = null;
+        let collectedAPs = [];
+        let currentLocation = null;
+        let parkingSpots = [];
+        let activeParkingId = null;
+        let activeApMac = null;
+
+        // grid / pathfinding globals (可调 cellSize)
+        const CANVAS_INFO = { width: 800, height: 600, scaleX: null, scaleY: null, cellSize: 8 };
+        let occupancyGrid = null; // 2D Uint8Array rows x cols
+        let gridCols = 0, gridRows = 0;
+        let gridLayer = null; // 栅格可视化图层
+        let obstacleStrictness = CONFIG.OBSTACLE.DEFAULT_STRICTNESS;
+
+        // floor plan / vector walls
+        let floorPlanImage = null; // Image instance if uploaded
+        let vectorWalls = []; // array of {id, polygon: [[y,x],...] } in map units
+        let dynamicObstacles = {}; // id -> polygon (map coords)
+        let lastNavigationRequest = null; // { type, id, targetPos, targetName }
+
+        // DOM
+        const statusToast = document.getElementById('statusToast');
+        const floorSelector = document.getElementById('floorSelector');
+        const scanApBtn = document.getElementById('scanApBtn');
+        const locateBtn = document.getElementById('locateBtn');
+        const saveBtn = document.getElementById('saveBtn');
+        const clearAllBtn = document.getElementById('clearAllBtn');
+        const clearAPMarkersBtn = document.getElementById('clearAPMarkersBtn');
+        const apList = document.getElementById('apList');
+        const locationInfo = document.getElementById('locationInfo');
+        const sidePanel = document.getElementById('sidePanel');
+        const collapsePanelBtn = document.getElementById('collapsePanelBtn');
+        const togglePanelBtn = document.getElementById('togglePanelBtn');
+        const centerMapBtn = document.getElementById('centerMapBtn');
+        const mapScale = document.getElementById('mapScale');
+        const parkingList = document.getElementById('parkingList');
+        const parkingCount = document.getElementById('parkingCount');
+        const parkingNoteInput = document.getElementById('parkingNoteInput');
+
+        const cellSizeRange = document.getElementById('cellSizeRange');
+        const cellSizeLabel = document.getElementById('cellSizeLabel');
+        const smoothingToggle = document.getElementById('smoothingToggle');
+        const smoothingGranularity = document.getElementById('smoothingGranularity');
+        const smoothingDesc = document.getElementById('smoothingDesc');
+        const floorImageInput = document.getElementById('floorImageInput');
+        const vectorWallsInput = document.getElementById('vectorWallsInput');
+        const applyVectorBtn = document.getElementById('applyVectorBtn');
+        const clearVectorBtn = document.getElementById('clearVectorBtn');
+        const obstacleStrictnessInput = document.getElementById('obstacleStrictness');
+        const strictnessLabel = document.getElementById('strictnessLabel');
+        const gridLayerToggle = document.getElementById('gridLayerToggle');
+
+        // ================= 初始化 =================
+        document.addEventListener('DOMContentLoaded', async () => {
+            initMap();
+            await buildOccupancyGrid(); // 初始基于默认画布生成栅格
+            loadParkingSpots();
+            bindEvents();
+            initScaleControl();
+            updateSettingsUI();
+            exposeDynamicAPIs();
+            updateControlStatus();
+            console.log('初始化完成：占据栅格支持平面图/矢量墙，路径平滑与栅格大小可调');
+        });
+
+        // ================= 地图初始化 =================
+        function initMap() {
+            // keep canvas base size 800x600 but scale factors computed from map units
+            CANVAS_INFO.width = 800; CANVAS_INFO.height = 600;
+            CANVAS_INFO.scaleX = CANVAS_INFO.width / CONFIG.MAP_UNITS.width; // pixels per map unit in X
+            CANVAS_INFO.scaleY = CANVAS_INFO.height / CONFIG.MAP_UNITS.height; // pixels per map unit in Y
+
+            const canvas = document.createElement('canvas');
+            canvas.width = CANVAS_INFO.width; canvas.height = CANVAS_INFO.height;
+            const ctx = canvas.getContext('2d');
+
+            // draw demo map (if floor plan not provided, this ensures visualization)
+            ctx.fillStyle = '#f8f9fa'; ctx.fillRect(0,0,canvas.width,canvas.height);
+            ctx.fillStyle = '#2c3e50';
+            ctx.fillRect(0,0,canvas.width,20); ctx.fillRect(0,0,20,canvas.height); ctx.fillRect(canvas.width-20,0,20,canvas.height); ctx.fillRect(0,canvas.height-20,canvas.width,20);
+
+            // parking slots 20
+            ctx.fillStyle = '#ecf0f1'; ctx.strokeStyle = '#bdc3c7'; ctx.lineWidth = 2;
+            for (let i = 0; i < 5; i++) {
+                for (let j = 0; j < 4; j++) {
+                    const x = 100 + i * 150;
+                    const y = 100 + j * 120;
+                    ctx.fillRect(x, y, 120, 80);
+                    ctx.strokeRect(x, y, 120, 80);
+                    ctx.fillStyle = '#7f8c8d';
+                    ctx.font = '16px Arial';
+                    ctx.fillText(`P${i*4 + j + 1}`, x + 50, y + 45);
+                    ctx.fillStyle = '#ecf0f1';
+                }
+            }
+
+            ctx.fillStyle = '#ffffff'; ctx.fillRect(80,480,640,80); ctx.fillRect(650,100,80,380);
+            ctx.fillStyle = '#2ecc71'; ctx.fillRect(350,580,100,20);
+            ctx.fillStyle = '#ffffff'; ctx.font = '14px Arial'; ctx.fillText('出入口', 375, 595);
+
+            const apPositions = (CONFIG.AP_FINGERPRINT_DB['1'] || []).map(ap => ap.pos);
+            ctx.fillStyle = 'rgba(52,135,255,0.08)';
+            apPositions.forEach(pos => {
+                ctx.beginPath();
+                ctx.arc(pos[1] * CANVAS_INFO.scaleX, pos[0] * CANVAS_INFO.scaleY, 80, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // init leaflet
+            map = L.map('map', { crs: L.CRS.Simple, minZoom: -1, maxZoom: 3 }).setView([100, 75], 0);
+            L.imageOverlay(canvas.toDataURL('image/png'), CONFIG.MAP_BOUNDS, { opacity: 0.95, attribution: '室内停车场示例地图' }).addTo(map);
+            map.setMaxBounds(CONFIG.MAP_BOUNDS);
+            map.on('drag', () => map.panInsideBounds(CONFIG.MAP_BOUNDS, { animate: false }));
+            map.on('zoomend', updateScale);
+        }
+
+        // ================= 占据栅格构建（优化版） =================
+        async function buildOccupancyGrid(onlyDynamic = false) {
+            // 优化：如果只更新动态障碍，无需重建整个栅格
+            if (onlyDynamic && occupancyGrid) {
+                updateDynamicObstaclesInGrid();
+                updateGridLayer(); // 更新可视化
+                return true;
+            }
+
+            // compute grid dims based on current cellSize
+            const cellSize = CANVAS_INFO.cellSize;
+            gridCols = Math.ceil(CANVAS_INFO.width / cellSize);
+            gridRows = Math.ceil(CANVAS_INFO.height / cellSize);
+            occupancyGrid = new Array(gridRows);
+            for (let r = 0; r < gridRows; r++) occupancyGrid[r] = new Uint8Array(gridCols);
+
+            // Helper to mark by canvas sampling: we will produce a mask canvas that draws obstacles (walls)
+            const mask = document.createElement('canvas');
+            mask.width = CANVAS_INFO.width; mask.height = CANVAS_INFO.height;
+            const mctx = mask.getContext('2d');
+            // clear
+            mctx.clearRect(0,0,mask.width,mask.height);
+
+            // Priority:
+            // 1) if vectorWalls present -> rasterize vector polygons (in map coords)
+            // 2) else if floorPlanImage uploaded -> sample image brightness (暗色/非透明视为障碍)
+            // 3) else -> fallback to demo drawn obstacles (parking slots and walls)
+
+            if (vectorWalls && vectorWalls.length > 0) {
+                // 优化：矢量墙栅格化增加抗锯齿和填充精度
+                mctx.fillStyle = '#000';
+                mctx.lineWidth = 2; // 扩大墙体宽度，提升避障可靠性
+                mctx.lineJoin = 'round';
+                for (const w of vectorWalls) {
+                    if (!w.polygon || !Array.isArray(w.polygon) || w.polygon.length === 0) continue;
+                    mctx.beginPath();
+                    for (let i = 0; i < w.polygon.length; i++) {
+                        const [y, x] = w.polygon[i];
+                        const cx = x * CANVAS_INFO.scaleX;
+                        const cy = y * CANVAS_INFO.scaleY;
+                        if (i === 0) mctx.moveTo(cx, cy);
+                        else mctx.lineTo(cx, cy);
+                    }
+                    mctx.closePath();
+                    mctx.fill();
+                    // 额外绘制轮廓，确保墙体无间隙
+                    mctx.stroke();
+                }
+            } else if (floorPlanImage) {
+                // 优化：平面图采样增加邻域校验，减少单像素误差
+                try {
+                    mctx.drawImage(floorPlanImage, 0, 0, mask.width, mask.height);
+                    // convert to grayscale & threshold: dark pixels => obstacle
+                    const imgData = mctx.getImageData(0,0,mask.width,mask.height);
+                    const data = imgData.data;
+                    const width = imgData.width;
+                    const height = imgData.height;
+                    // 避障严格度：越高，越容易将像素判定为障碍
+                    const threshold = 255 - (obstacleStrictness * 30); // 1->225, 5->105
+                    
+                    // 邻域校验：检查3x3邻域内的障碍像素数
+                    const neighborhoodCheck = (x, y) => {
+                        let obstacleCount = 0;
+                        for (let dy = -1; dy <= 1; dy++) {
+                            for (let dx = -1; dx <= 1; dx++) {
+                                const nx = x + dx;
+                                const ny = y + dy;
+                                if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+                                const idx = (ny * width + nx) * 4;
+                                const r = data[idx], g = data[idx+1], b = data[idx+2];
+                                const brightness = (r*0.299 + g*0.587 + b*0.114);
+                                if (brightness < threshold) obstacleCount++;
+                            }
+                        }
+                        return obstacleCount >= (obstacleStrictness >= 4 ? 5 : 3);
+                    };
+
+                    // 生成掩码
+                    for (let y = 0; y < height; y++) {
+                        for (let x = 0; x < width; x++) {
+                            const idx = (y * width + x) * 4;
+                            const a = data[idx + 3];
+                            if (a === 0) {
+                                // 透明区域设为非障碍
+                                data[idx + 3] = 0;
+                                continue;
+                            }
+                            
+                            // 邻域校验判定是否为障碍
+                            if (neighborhoodCheck(x, y)) {
+                                data[idx] = data[idx+1] = data[idx+2] = 0;
+                                data[idx+3] = 255;
+                            } else {
+                                data[idx+3] = 0;
+                            }
+                        }
+                    }
+                    mctx.putImageData(imgData, 0, 0);
+                } catch (e) {
+                    console.warn('floorPlanImage sampling failed', e);
+                }
+            } else {
+                // fallback: mark rectangles/walls consistent with the demo drawing
+                mctx.fillStyle = '#000';
+                // 优化：扩大墙体宽度，避免路径卡墙
+                const wallThickness = 2;
+                mctx.fillRect(0, 0, CANVAS_INFO.width, 20 + wallThickness); // top
+                mctx.fillRect(0, 0, 20 + wallThickness, CANVAS_INFO.height); // left
+                mctx.fillRect(CANVAS_INFO.width - (20 + wallThickness), 0, 20 + wallThickness, CANVAS_INFO.height); // right
+                mctx.fillRect(0, CANVAS_INFO.height - (20 + wallThickness), CANVAS_INFO.width, 20 + wallThickness); // bottom
+                // parking rectangles
+                for (let i = 0; i < 5; i++) {
+                    for (let j = 0; j < 4; j++) {
+                        const x = 100 + i * 150;
+                        const y = 100 + j * 120;
+                        mctx.fillRect(x - wallThickness, y - wallThickness, 120 + (2*wallThickness), 80 + (2*wallThickness));
+                    }
+                }
+                mctx.fillRect(80 - wallThickness, 480 - wallThickness, 640 + (2*wallThickness), 80 + (2*wallThickness));
+                mctx.fillRect(650 - wallThickness, 100 - wallThickness, 80 + (2*wallThickness), 380 + (2*wallThickness));
+            }
+
+            // apply dynamicObstacles: each polygon in map coords rasterized
+            mctx.fillStyle = '#000';
+            mctx.globalAlpha = 0.9; // 确保动态障碍覆盖底层
+            for (const id in dynamicObstacles) {
+                const poly = dynamicObstacles[id];
+                if (!poly || poly.length === 0) continue;
+                mctx.beginPath();
+                for (let i = 0; i < poly.length; i++) {
+                    const [y,x] = poly[i];
+                    const cx = x * CANVAS_INFO.scaleX;
+                    const cy = y * CANVAS_INFO.scaleY;
+                    if (i === 0) mctx.moveTo(cx, cy);
+                    else mctx.lineTo(cx, cy);
+                }
+                mctx.closePath();
+                mctx.fill();
+            }
+            mctx.globalAlpha = 1.0;
+
+            // sample mask to occupancyGrid by cell centers
+            const maskData = mctx.getImageData(0,0,mask.width,mask.height).data;
+            // 优化：采样时检查整个栅格单元格，而非仅中心
+            const cellSampleCount = obstacleStrictness >= 3 ? 9 : 4; // 严格度越高，采样点越多
+            const sampleOffsets = cellSampleCount === 9 
+                ? [[0,0], [0.25,0.25], [0.25,0.75], [0.75,0.25], [0.75,0.75], [0.5,0.25], [0.5,0.75], [0.25,0.5], [0.75,0.5]]
+                : [[0.25,0.25], [0.25,0.75], [0.75,0.25], [0.75,0.75]];
+
+            for (let r = 0; r < gridRows; r++) {
+                for (let c = 0; c < gridCols; c++) {
+                    let obstaclePixels = 0;
+                    // 采样多个点，只要超过半数是障碍，就判定为占据
+                    for (const [dx, dy] of sampleOffsets) {
+                        const cx = Math.floor((c + dx) * cellSize);
+                        const cy = Math.floor((r + dy) * cellSize);
+                        if (cx < 0 || cx >= mask.width || cy < 0 || cy >= mask.height) continue;
+                        const idx = (cy * mask.width + cx) * 4;
+                        const alpha = maskData[idx + 3];
+                        if (alpha > 16) obstaclePixels++;
+                    }
+                    // 严格度越高，越容易判定为障碍
+                    const obstacleThreshold = Math.ceil(cellSampleCount * (obstacleStrictness / 10));
+                    occupancyGrid[r][c] = (obstaclePixels >= obstacleThreshold) ? 1 : 0;
+                }
+            }
+
+            // 更新栅格可视化
+            updateGridLayer();
+
+            // done
+            console.log('occupancyGrid built (optimized)', { 
+                rows: gridRows, cols: gridCols, cellSize, 
+                strictness: obstacleStrictness,
+                sampleCount: cellSampleCount
+            });
+            return true;
+        }
+
+        // ================= 动态障碍局部更新 =================
+        function updateDynamicObstaclesInGrid() {
+            const cellSize = CANVAS_INFO.cellSize;
+            const mask = document.createElement('canvas');
+            mask.width = CANVAS_INFO.width; mask.height = CANVAS_INFO.height;
+            const mctx = mask.getContext('2d');
+            
+            // 仅绘制动态障碍
+            mctx.clearRect(0,0,mask.width,mask.height);
+            mctx.fillStyle = '#000';
+            for (const id in dynamicObstacles) {
+                const poly = dynamicObstacles[id];
+                if (!poly || poly.length === 0) continue;
+                mctx.beginPath();
+                for (let i = 0; i < poly.length; i++) {
+                    const [y,x] = poly[i];
+                    const cx = x * CANVAS_INFO.scaleX;
+                    const cy = y * CANVAS_INFO.scaleY;
+                    if (i === 0) mctx.moveTo(cx, cy);
+                    else mctx.lineTo(cx, cy);
+                }
+                mctx.closePath();
+                mctx.fill();
+            }
+
+            const maskData = mctx.getImageData(0,0,mask.width,mask.height).data;
+            // 仅更新动态障碍覆盖的栅格区域
+            for (let r = 0; r < gridRows; r++) {
+                for (let c = 0; c < gridCols; c++) {
+                    const cx = Math.floor((c + 0.5) * cellSize);
+                    const cy = Math.floor((r + 0.5) * cellSize);
+                    if (cx < 0 || cx >= mask.width || cy < 0 || cy >= mask.height) continue;
+                    const idx = (cy * mask.width + cx) * 4;
+                    const alpha = maskData[idx + 3];
+                    // 动态障碍优先：如果是动态障碍，直接设为1；否则保留原有值
+                    if (alpha > 16) {
+                        occupancyGrid[r][c] = 1;
+                    }
+                }
+            }
+        }
+
+        // ================= 栅格可视化 =================
+        function updateGridLayer() {
+            // 移除旧图层
+            if (gridLayer) {
+                map.removeLayer(gridLayer);
+                gridLayer = null;
+            }
+
+            // 如果未启用可视化，直接返回
+            if (!gridLayerToggle.classList.contains('active')) return;
+
+            // 创建栅格画布
+            const gridCanvas = document.createElement('canvas');
+            gridCanvas.width = CANVAS_INFO.width;
+            gridCanvas.height = CANVAS_INFO.height;
+            const gctx = gridCanvas.getContext('2d');
+
+            // 透明背景
+            gctx.clearRect(0, 0, gridCanvas.width, gridCanvas.height);
+            
+            const cellSize = CANVAS_INFO.cellSize;
+            // 绘制栅格
+            gctx.strokeStyle = 'rgba(0,0,0,0.1)';
+            gctx.lineWidth = 0.5;
+            // 绘制占据栅格（红色半透明）
+            gctx.fillStyle = 'rgba(231,76,60,0.3)';
+
+            for (let r = 0; r < gridRows; r++) {
+                for (let c = 0; c < gridCols; c++) {
+                    const x = c * cellSize;
+                    const y = r * cellSize;
+                    
+                    // 绘制栅格线
+                    gctx.strokeRect(x, y, cellSize, cellSize);
+                    
+                    // 绘制占据栅格
+                    if (occupancyGrid[r][c] === 1) {
+                        gctx.fillRect(x, y, cellSize, cellSize);
+                    }
+                }
+            }
+
+            // 添加到地图
+            gridLayer = L.imageOverlay(gridCanvas.toDataURL('image/png'), CONFIG.MAP_BOUNDS, {
+                opacity: 0.7,
+                zIndex: 100
+            }).addTo(map);
+        }
+
+        // ================= 事件绑定（新增避障严格度、栅格切换） =================
+        function bindEvents() {
+            scanApBtn.addEventListener('click', scanWiFiSignals);
+            locateBtn.addEventListener('click', startLocation);
+            saveBtn.addEventListener('click', saveParkingSpot);
+            clearAllBtn.addEventListener('click', clearAllParkingSpots);
+            clearAPMarkersBtn.addEventListener('click', () => clearAPMarkers(true));
+            centerMapBtn.addEventListener('click', centerMapToUser);
+
+            // 新增：避障严格度控制
+            obstacleStrictnessInput.addEventListener('input', () => {
+                obstacleStrictness = Number(obstacleStrictnessInput.value);
+                const strictnessTexts = ['极低', '低', '中等', '高', '极高'];
+                strictnessLabel.textContent = `${strictnessTexts[obstacleStrictness-1]}（${obstacleStrictness}）`;
+            });
+            obstacleStrictnessInput.addEventListener('change', async () => {
+                await buildOccupancyGrid();
+                showToast(`已更新避障严格度：${strictnessLabel.textContent}`, 'success');
+                // 如果有活跃导航，重规划
+                if (lastNavigationRequest) replanCurrentNavigation();
+            });
+
+            // 新增：栅格图层切换
+            gridLayerToggle.addEventListener('click', () => {
+                gridLayerToggle.classList.toggle('active');
+                if (gridLayerToggle.classList.contains('active')) {
+                    updateGridLayer();
+                    showToast('已显示栅格层（红色为障碍）', 'success');
+                } else {
+                    if (gridLayer) map.removeLayer(gridLayer);
+                    gridLayer = null;
+                    showToast('已隐藏栅格层', 'success');
+                }
+            });
+
+            floorSelector.addEventListener('change', async () => {
+                collectedAPs = [];
+                updateAPList();
+                resetLocation();
+                clearAPMarkers(true);
+                updateControlStatus();
+                renderParkingList();
+                renderParkingMarkers();
+                updateLocationInfo();
+                await buildOccupancyGrid();
+                showToast(`已切换到${getFloorText(floorSelector.value)}并重建占据栅格`);
+            });
+
+            collapsePanelBtn.addEventListener('click', () => {
+                sidePanel.classList.add('collapsed'); togglePanelBtn.classList.add('show'); togglePanelBtn.setAttribute('aria-hidden','false');
+            });
+            togglePanelBtn.addEventListener('click', () => {
+                sidePanel.classList.remove('collapsed'); togglePanelBtn.classList.remove('show'); togglePanelBtn.setAttribute('aria-hidden','true');
+            });
+
+            document.querySelectorAll('.map-control-btn').forEach(btn => {
+                if (['centerMapBtn','clearAPMarkersBtn'].includes(btn.id)) return;
+                btn.addEventListener('click', function() {
+                    if (this.querySelector('.fa-plus')) map.zoomIn();
+                    else if (this.querySelector('.fa-minus')) map.zoomOut();
+                    else if (this.querySelector('.fa-expand')) toggleFullscreen();
+                });
+            });
+
+            document.querySelector('.search-input').addEventListener('keyup', function(e) {
+                if (e.key === 'Enter' && this.value.trim()) searchTarget(this.value.trim());
+            });
+
+            parkingList.addEventListener('click', function(e) {
+                const parkingItem = e.target.closest('.parking-item');
+                if (!parkingItem || parkingItem.textContent.includes('暂无')) return;
+
+                const parkingId = parkingItem.dataset.id;
+                const actionBtn = e.target.closest('.parking-action-btn');
+
+                if (actionBtn?.classList.contains('navigate')) { navigateToTarget('parking', parkingId); return; }
+                if (actionBtn?.classList.contains('delete')) { deleteParkingSpot(parkingId); return; }
+
+                activeParkingId = parkingId; activeApMac = null;
+                const parking = parkingSpots.find(spot => spot.id === parkingId);
+                if (parking) {
+                    map.setView([parking.y, parking.x]);
+                    renderParkingList();
+                    updateLocationInfo();
+                    showToast(`已定位到车位：${parking.parkName}`);
+                }
+            });
+
+            apList.addEventListener('click', function(e) {
+                const apItem = e.target.closest('.ap-item');
+                if (!apItem || apItem.textContent.includes('未采集')) return;
+
+                const apMac = apItem.dataset.mac;
+                const actionBtn = e.target.closest('.ap-action-btn');
+
+                if (actionBtn?.classList.contains('navigate')) { navigateToTarget('ap', apMac); return; }
+
+                activeApMac = apMac; activeParkingId = null;
+                const ap = collectedAPs.find(a => a.mac === apMac);
+                const apPos = getAPPosition(apMac);
+
+                if (ap && apPos) {
+                    map.setView([apPos.y, apPos.x]);
+                    updateAPList();
+                    updateLocationInfo();
+                    showToast(`已定位到AP：${ap.ssid}`);
+                } else {
+                    showToast('未找到该AP的位置信息', 'error');
+                }
+            });
+
+            // settings controls
+            cellSizeRange.addEventListener('input', async () => {
+                CANVAS_INFO.cellSize = Number(cellSizeRange.value);
+                cellSizeLabel.textContent = `${CANVAS_INFO.cellSize} px`;
+            });
+            cellSizeRange.addEventListener('change', async () => {
+                await buildOccupancyGrid();
+                showToast(`已更新栅格大小：${CANVAS_INFO.cellSize}px`);
+                // 如果有活跃导航，重规划
+                if (lastNavigationRequest) replanCurrentNavigation();
+            });
+
+            smoothingToggle.addEventListener('change', () => updateSettingsUI());
+            smoothingGranularity.addEventListener('change', () => updateSettingsUI());
+
+            floorImageInput.addEventListener('change', async (e) => {
+                const file = e.target.files && e.target.files[0];
+                if (!file) return;
+                const img = new Image();
+                img.onload = async () => {
+                    // draw image into local Image object scaled to canvas size
+                    const tmpCanvas = document.createElement('canvas');
+                    tmpCanvas.width = CANVAS_INFO.width; tmpCanvas.height = CANVAS_INFO.height;
+                    const tctx = tmpCanvas.getContext('2d');
+                    tctx.drawImage(img, 0, 0, tmpCanvas.width, tmpCanvas.height);
+                    const dataUrl = tmpCanvas.toDataURL('image/png');
+                    const loaded = new Image();
+                    loaded.onload = async () => {
+                        floorPlanImage = loaded;
+                        await buildOccupancyGrid();
+                        showToast('已加载平面图并更新占据栅格');
+                    };
+                    loaded.src = dataUrl;
+                };
+                img.onerror = () => showToast('读取图片失败', 'error');
+                const reader = new FileReader();
+                reader.onload = () => img.src = reader.result;
+                reader.readAsDataURL(file);
+            });
+
+            applyVectorBtn.addEventListener('click', async () => {
+                try {
+                    const parsed = JSON.parse(vectorWallsInput.value || '[]');
+                    vectorWalls = parsed.map(w => ({ id: w.id || generateUniqueId(), polygon: w.polygon }));
+                    await buildOccupancyGrid();
+                    showToast('已加载矢量墙并更新占据栅格');
+                    // 如果有活跃导航，重规划
+                    if (lastNavigationRequest) replanCurrentNavigation();
+                } catch (e) {
+                    showToast('矢量墙 JSON 解析失败', 'error');
+                }
+            });
+
+            clearVectorBtn.addEventListener('click', async () => {
+                vectorWalls = [];
+                await buildOccupancyGrid();
+                showToast('已清除矢量墙，恢复默认占据规则');
+                // 如果有活跃导航，重规划
+                if (lastNavigationRequest) replanCurrentNavigation();
+            });
+        }
+
+        function updateSettingsUI() {
+            smoothingDesc.textContent = smoothingToggle.checked ? `Catmull-Rom (granularity: ${smoothingGranularity.value})` : 'RDP 简化';
+            cellSizeLabel.textContent = `${CANVAS_INFO.cellSize} px`;
+            const strictnessTexts = ['极低', '低', '中等', '高', '极高'];
+            strictnessLabel.textContent = `${strictnessTexts[obstacleStrictness-1]}（${obstacleStrictness}）`;
+        }
+
+        // ================= WiFi采集（保持不变） =================
+        function scanWiFiSignals() {
+            showToast('正在采集WiFi信号（浏览器环境受限，使用模拟数据）', 'warning');
+            scanApBtn.disabled = true;
+            clearAPMarkers(false);
+
+            if (navigator.wifi?.getNetworks) {
+                simulateWiFiScan();
+            } else {
+                simulateWiFiScan();
+            }
+        }
+
+        function simulateWiFiScan() {
+            setTimeout(() => {
+                const currentFloor = floorSelector.value;
+                const floorAPs = CONFIG.AP_FINGERPRINT_DB[currentFloor] || [];
+
+                collectedAPs = floorAPs.map(ap => {
+                    const minR = Math.min(...ap.rssiRange);
+                    const maxR = Math.max(...ap.rssiRange);
+                    const rssi = minR + Math.floor(Math.random() * (maxR - minR + 1));
+                    return { mac: ap.mac.toUpperCase(), rssi, ssid: ap.name };
+                }).sort((a,b)=>b.rssi - a.rssi);
+
+                finishScan();
+            }, 800);
+        }
+
+        function finishScan() {
+            updateAPList();
+            renderAPMarkers();
+            showToast(`成功采集到${collectedAPs.length}个AP信号`, 'success');
+            scanApBtn.disabled = false;
+            updateControlStatus();
+        }
+
+        // ================= AP 列表与标记（保持不变） =================
+        function updateAPList() {
+            if (!collectedAPs || collectedAPs.length === 0) {
+                apList.innerHTML = '<li class="ap-item">未采集到WiFi信号</li>';
+                return;
+            }
+
+            apList.innerHTML = collectedAPs.map(ap => {
+                let rssiClass = 'ap-rssi';
+                if (ap.rssi >= -55) rssiClass += ' rssi-strong';
+                else if (ap.rssi >= -65) rssiClass += ' rssi-medium';
+
+                const isActive = activeApMac === ap.mac;
+                const bgStyle = isActive ? 'background-color:#e8f4ff;' : '';
+
+                return `
+                    <li class="ap-item" data-mac="${ap.mac}" style="${bgStyle}">
+                        <div class="ap-info">
+                            <div class="ap-ssid">${ap.ssid}</div>
+                            <div class="ap-mac">${ap.mac}</div>
+                        </div>
+                        <div style="display:flex; align-items:center;">
+                            <span class="${rssiClass}">${ap.rssi} dBm</span>
+                            <div class="ap-actions">
+                                <div class="ap-action-btn navigate" title="导航到该AP"><i class="fas fa-route"></i></div>
+                            </div>
+                        </div>
+                    </li>
+                `;
+            }).join('');
+        }
+
+        function renderAPMarkers() {
+            Object.values(apMarkers).forEach(m => map.removeLayer(m));
+            apMarkers = {};
+
+            const currentFloor = floorSelector.value;
+            const floorAPs = CONFIG.AP_FINGERPRINT_DB[currentFloor] || [];
+
+            collectedAPs.forEach(ap => {
+                const apData = floorAPs.find(f => f.mac.toUpperCase() === ap.mac);
+                if (!apData) return;
+                const [y, x] = apData.pos;
+                const marker = L.marker([y, x], {
+                    icon: L.divIcon({
+                        html: `
+                            <div style="position:relative;">
+                                <div style="width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:16px solid #3487ff;box-shadow:0 2px 4px rgba(0,0,0,.2)"></div>
+                                <div style="position:absolute;bottom:-25px;left:50%;transform:translateX(-50%);color:#333;font-size:11px;white-space:nowrap;max-width:80px;overflow:hidden;text-overflow:ellipsis;">${ap.ssid}</div>
+                            </div>
+                        `,
+                        className: '',
+                        iconSize: [16, 16],
+                        iconAnchor: [8, 8]
+                    })
+                }).addTo(map).bindPopup(`<b>${ap.ssid}</b><br>MAC: ${ap.mac}<br>信号强度: ${ap.rssi} dBm<br>楼层: ${getFloorText(currentFloor)}`);
+
+                apMarkers[ap.mac] = marker;
+            });
+
+            if (activeApMac && apMarkers[activeApMac]) {
+                map.setView(apMarkers[activeApMac].getLatLng());
+            }
+        }
+
+        // ================= 导航（优化版：增加路径碰撞检测） =================
+        async function navigateToTarget(targetType, targetId) {
+            try {
+                let targetPos = null;
+                let targetName = '';
+
+                if (targetType === 'ap') {
+                    const ap = collectedAPs.find(a => a.mac === targetId);
+                    const apData = getAPPosition(targetId);
+                    if (!ap || !apData) { showToast('未找到该AP或位置信息', 'error'); return; }
+                    targetPos = apData; targetName = ap.ssid;
+                } else if (targetType === 'parking') {
+                    const parking = parkingSpots.find(s => s.id === targetId);
+                    if (!parking) { showToast('未找到该车位', 'error'); return; }
+                    if (parking.floor !== floorSelector.value) { showToast(`请切换到${getFloorText(parking.floor)}再导航`, 'error'); return; }
+                    targetPos = { x: parking.x, y: parking.y }; targetName = parking.parkName;
+                }
+
+                lastNavigationRequest = { type: targetType, id: targetId, targetPos, targetName };
+
+                if (!currentLocation) {
+                    // 如果未定位用户，直接把地图移动到目标并标注目标
+                    map.setView([targetPos.y, targetPos.x]);
+                    drawNavigationTargetMarker(targetPos, targetName);
+                    showToast(`已定位到${targetType === 'ap' ? 'AP' : '车位'}：${targetName}`, 'success');
+                    return;
+                }
+
+                // ensure occupancyGrid ready
+                if (!occupancyGrid) {
+                    await buildOccupancyGrid();
+                }
+
+                const startCanvas = pointToCanvas({ x: currentLocation.x, y: currentLocation.y });
+                const goalCanvas = pointToCanvas({ x: targetPos.x, y: targetPos.y });
+
+                const startNode = canvasPointToGrid(startCanvas);
+                const goalNode = canvasPointToGrid(goalCanvas);
+
+                if (!isValidGridCoord(startNode.r, startNode.c) || !isValidGridCoord(goalNode.r, goalNode.c)) {
+                    showToast('起点或目标位置超出范围，使用直线导航', 'warning');
+                    drawFallbackRoute(currentLocation, targetPos, targetName);
+                    return;
+                }
+
+                // 优化：推离障碍逻辑，扩大搜索半径，优先正交方向
+                const nudgedStart = !isGridBlocked(startNode.r, startNode.c) 
+                    ? startNode 
+                    : findNearestFreeNeighbor(startNode.r, startNode.c, CONFIG.OBSTACLE.NUDGE_MAX_RADIUS, true);
+                const nudgedGoal = !isGridBlocked(goalNode.r, goalNode.c) 
+                    ? goalNode 
+                    : findNearestFreeNeighbor(goalNode.r, goalNode.c, CONFIG.OBSTACLE.NUDGE_MAX_RADIUS, true);
+
+                if (!nudgedStart || !nudgedGoal) {
+                    showToast('无法找到可用起点/目标点，使用直线导航', 'warning');
+                    drawFallbackRoute(currentLocation, targetPos, targetName);
+                    return;
+                }
+
+                showToast('正在规划路径（优化避障）...');
+                // 优化：A* 启发函数使用混合距离，提升寻路效率
+                const pathGrid = aStarSearch(nudgedStart, nudgedGoal);
+                if (!pathGrid || pathGrid.length === 0) {
+                    showToast('路径规划失败：未找到可通路，使用直线导航', 'warning');
+                    drawFallbackRoute(currentLocation, targetPos, targetName);
+                    return;
+                }
+
+                // grid -> path in map coords
+                let pathPts = pathGrid.map(node => {
+                    const canvasPt = gridToCanvasPoint(node.r, node.c);
+                    return canvasToPoint(canvasPt); // {x, y} map units
+                });
+
+                // simplify then smooth
+                if (!smoothingToggle.checked) {
+                    // RDP simplify with epsilon dependent on cellSize
+                    pathPts = rdpSimplify(pathPts, CANVAS_INFO.cellSize * 0.5 / CANVAS_INFO.scaleX);
+                } else {
+                    // Catmull-Rom smoothing: first reduce points slightly with RDP then interpolate
+                    const simplified = rdpSimplify(pathPts, CANVAS_INFO.cellSize * 0.3 / CANVAS_INFO.scaleX);
+                    pathPts = catmullRomChain(simplified, parseInt(smoothingGranularity.value || 8));
+                }
+
+                // 新增：路径碰撞检测，确保平滑后不穿墙
+                const collisionFreePath = checkPathCollision(pathPts);
+                if (!collisionFreePath) {
+                    showToast('平滑后的路径穿过障碍，使用简化路径', 'warning');
+                    // 回退到简化后的路径
+                    pathPts = rdpSimplify(pathGrid.map(node => {
+                        const canvasPt = gridToCanvasPoint(node.r, node.c);
+                        return canvasToPoint(canvasPt);
+                    }), CANVAS_INFO.cellSize * 0.5 / CANVAS_INFO.scaleX);
+                }
+
+                // draw
+                if (navigationRoute) map.removeLayer(navigationRoute);
+                if (navigationTargetMarker) map.removeLayer(navigationTargetMarker);
+                navigationRoute = L.polyline(pathPts.map(p => [p.y, p.x]), {
+                    color: '#e74c3c', weight: 4, opacity: 0.95, dashArray: '8,6'
+                }).addTo(map);
+
+                const last = pathPts[pathPts.length - 1];
+                drawNavigationTargetMarker({ x: last.x, y: last.y }, targetName);
+
+                // ensure user marker visible
+                if (userMarker) userMarker.bringToFront();
+
+                showToast('路径规划完成，已显示路径', 'success');
+
+            } catch (err) {
+                console.error('navigateToTarget error', err);
+                showToast('导航失败：内部错误', 'error');
+            }
+        }
+
+        function drawNavigationTargetMarker(pos, name) {
+            if (navigationTargetMarker) {
+                map.removeLayer(navigationTargetMarker);
+                navigationTargetMarker = null;
+            }
+            navigationTargetMarker = L.marker([pos.y, pos.x], {
+                icon: L.divIcon({
+                    html: `<div style="background:#fff;border:2px solid #e74c3c;color:#e74c3c;padding:4px 6px;border-radius:6px;font-size:12px">${escapeHtml(name || '目标')}</div>`,
+                    className: ''
+                })
+            }).addTo(map);
+        }
+
+        // ================= 坐标/栅格工具函数 =================
+        function pointToCanvas(pt) {
+            // pt: {x, y} in map units -> canvas pixels
+            return { x: pt.x * CANVAS_INFO.scaleX, y: pt.y * CANVAS_INFO.scaleY };
+        }
+        function canvasToPoint(canvasPt) {
+            // canvas pixels -> map units
+            return { x: canvasPt.x / CANVAS_INFO.scaleX, y: canvasPt.y / CANVAS_INFO.scaleY };
+        }
+        function canvasPointToGrid(canvasPt) {
+            const c = Math.floor(canvasPt.x / CANVAS_INFO.cellSize);
+            const r = Math.floor(canvasPt.y / CANVAS_INFO.cellSize);
+            return { r, c };
+        }
+        function gridToCanvasPoint(r, c) {
+            const x = (c + 0.5) * CANVAS_INFO.cellSize;
+            const y = (r + 0.5) * CANVAS_INFO.cellSize;
+            return { x, y };
+        }
+        function isValidGridCoord(r, c) {
+            return r >= 0 && r < gridRows && c >= 0 && c < gridCols;
+        }
+        function isGridBlocked(r, c) {
+            if (!isValidGridCoord(r, c)) return true;
+            return occupancyGrid[r][c] === 1;
+        }
+
+        // ===== 找到最近的非占据单元格（BFS） =====
+        function findNearestFreeNeighbor(sr, sc, maxRadiusCells = 12, preferOrthogonal = true) {
+            // BFS expanding rings; check orthogonal first if preferOrthogonal
+            const maxR = Math.min(Math.max(maxRadiusCells, 1), Math.max(gridRows, gridCols));
+            const visited = new Set();
+            const key = (r,c) => `${r},${c}`;
+            const queue = [[sr, sc, 0]];
+            visited.add(key(sr,sc));
+
+            const deltasOrth = [[0,1],[1,0],[0,-1],[-1,0]];
+            const deltasDiag = [[1,1],[1,-1],[-1,1],[-1,-1]];
+
+            while (queue.length) {
+                const [r,c,d] = queue.shift();
+                if (!isGridBlocked(r,c)) return { r, c };
+                if (d >= maxR) continue;
+
+                const neighbors = preferOrthogonal ? deltasOrth.concat(deltasDiag) : deltasOrth.concat(deltasDiag);
+                for (const [dr,dc] of neighbors) {
+                    const nr = r + dr, nc = c + dc;
+                    const k = key(nr,nc);
+                    if (visited.has(k)) continue;
+                    visited.add(k);
+                    queue.push([nr,nc,d+1]);
+                }
+            }
+            return null;
+        }
+
+        // ================= A* 寻路实现（基于栅格） =================
+        function aStarSearch(startNode, goalNode) {
+            // startNode, goalNode: {r, c}
+            const startKey = `${startNode.r},${startNode.c}`;
+            const goalKey = `${goalNode.r},${goalNode.c}`;
+            const openSet = new Map(); // key -> node data
+            const closed = new Set();
+
+            function heuristic(a, b) {
+                // Euclidean * small weight + Manhattan to bias
+                const dx = Math.abs(a.c - b.c);
+                const dy = Math.abs(a.r - b.r);
+                const D = 1.0;
+                const D2 = Math.SQRT2;
+                return (D * (dx + dy)) + (D2 - 2 * D) * Math.min(dx, dy);
+            }
+
+            openSet.set(startKey, { r: startNode.r, c: startNode.c, g: 0, f: heuristic(startNode, goalNode), parent: null });
+
+            while (openSet.size > 0) {
+                // find node in openSet with lowest f
+                let currentKey = null;
+                let current = null;
+                for (const [k, v] of openSet.entries()) {
+                    if (!current || v.f < current.f) { currentKey = k; current = v; }
+                }
+                if (!current) break;
+
+                if (currentKey === goalKey) {
+                    // reconstruct path
+                    const path = [];
+                    let cur = current;
+                    while (cur) {
+                        path.push({ r: cur.r, c: cur.c });
+                        cur = cur.parent;
+                    }
+                    return path.reverse();
+                }
+
+                openSet.delete(currentKey);
+                closed.add(currentKey);
+
+                // neighbors 8-directional
+                const neighbors = [
+                    { dr: -1, dc: 0, cost: 1 }, { dr: 1, dc: 0, cost: 1 },
+                    { dr: 0, dc: -1, cost: 1 }, { dr: 0, dc: 1, cost: 1 },
+                    { dr: -1, dc: -1, cost: Math.SQRT2 }, { dr: -1, dc: 1, cost: Math.SQRT2 },
+                    { dr: 1, dc: -1, cost: Math.SQRT2 }, { dr: 1, dc: 1, cost: Math.SQRT2 }
+                ];
+
+                for (const nb of neighbors) {
+                    const nr = current.r + nb.dr, nc = current.c + nb.dc;
+                    const nkey = `${nr},${nc}`;
+                    if (!isValidGridCoord(nr, nc)) continue;
+                    if (isGridBlocked(nr, nc)) continue;
+                    if (closed.has(nkey)) continue;
+
+                    const tentativeG = current.g + nb.cost;
+                    const existing = openSet.get(nkey);
+                    if (!existing || tentativeG < existing.g) {
+                        const h = heuristic({r:nr,c:nc}, goalNode);
+                        openSet.set(nkey, { r: nr, c: nc, g: tentativeG, f: tentativeG + h, parent: current });
+                    }
+                }
+            }
+
+            // no path
+            return null;
+        }
+
+        // ================= 路径简化与平滑 =================
+        function rdpSimplify(points, epsilon) {
+            // points: [{x,y}, ...]
+            if (!points || points.length < 3) return points.slice();
+
+            function perpendicularDistance(pt, lineStart, lineEnd) {
+                const x = pt.x, y = pt.y;
+                const x1 = lineStart.x, y1 = lineStart.y;
+                const x2 = lineEnd.x, y2 = lineEnd.y;
+                const dx = x2 - x1, dy = y2 - y1;
+                if (dx === 0 && dy === 0) return Math.hypot(x - x1, y - y1);
+                const t = ((x - x1) * dx + (y - y1) * dy) / (dx*dx + dy*dy);
+                const px = x1 + t * dx, py = y1 + t * dy;
+                return Math.hypot(x - px, y - py);
+            }
+
+            function rdp(startIdx, endIdx, arr, keep) {
+                let maxDist = 0, index = -1;
+                for (let i = startIdx + 1; i < endIdx; i++) {
+                    const d = perpendicularDistance(arr[i], arr[startIdx], arr[endIdx]);
+                    if (d > maxDist) { maxDist = d; index = i; }
+                }
+                if (maxDist > epsilon) {
+                    keep[index] = true;
+                    rdp(startIdx, index, arr, keep);
+                    rdp(index, endIdx, arr, keep);
+                }
+            }
+
+            const keep = new Array(points.length).fill(false);
+            keep[0] = keep[points.length - 1] = true;
+            rdp(0, points.length - 1, points, keep);
+            const out = [];
+            for (let i = 0; i < points.length; i++) if (keep[i]) out.push(points[i]);
+            return out;
+        }
+
+        function catmullRomChain(points, granularity = 8) {
+            // points: [{x,y}, ...], granularity: points per segment
+            if (!points || points.length < 2) return points.slice();
+            // if only 2 points, linear interpolation
+            if (points.length === 2) {
+                const a = points[0], b = points[1];
+                const res = [];
+                for (let i = 0; i <= granularity; i++) {
+                    const t = i / granularity;
+                    res.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+                }
+                return res;
+            }
+
+            // Add phantom endpoints
+            const extended = [{x: points[0].x, y: points[0].y}].concat(points).concat([{x: points[points.length - 1].x, y: points[points.length - 1].y}]);
+            const out = [];
+            for (let i = 0; i < extended.length - 3; i++) {
+                const p0 = extended[i], p1 = extended[i+1], p2 = extended[i+2], p3 = extended[i+3];
+                for (let j = 0; j <= granularity; j++) {
+                    const t = j / granularity;
+                    const t2 = t * t, t3 = t2 * t;
+                    const x = 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2*p0.x - 5*p1.x + 4*p2.x - p3.x) * t2 + (-p0.x + 3*p1.x - 3*p2.x + p3.x) * t3);
+                    const y = 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2*p0.y - 5*p1.y + 4*p2.y - p3.y) * t2 + (-p0.y + 3*p1.y - 3*p2.y + p3.y) * t3);
+                    out.push({ x, y });
+                }
+            }
+            return out;
+        }
+
+        // ================= 路径碰撞检测 =================
+        function checkPathCollision(pathPts) {
+            if (!pathPts || pathPts.length < 2) return true;
+            // sample along polyline segments at step CONFIG.OBSTACLE.LINE_CHECK_STEP pixels in canvas space
+            for (let i = 0; i < pathPts.length - 1; i++) {
+                const a = pointToCanvas(pathPts[i]);
+                const b = pointToCanvas(pathPts[i+1]);
+                const dx = b.x - a.x, dy = b.y - a.y;
+                const dist = Math.hypot(dx, dy);
+                const steps = Math.max(2, Math.floor(dist / CONFIG.OBSTACLE.LINE_CHECK_STEP));
+                for (let s = 0; s <= steps; s++) {
+                    const t = s / steps;
+                    const cx = a.x + dx * t, cy = a.y + dy * t;
+                    const node = canvasPointToGrid({x: cx, y: cy});
+                    if (!isValidGridCoord(node.r, node.c)) return false; // out-of-bounds treat as collision
+                    if (isGridBlocked(node.r, node.c)) return false;
+                }
+            }
+            return true;
+        }
+
+        // ================= 回退直线路径（在找不到路径时使用） =================
+        function drawFallbackRoute(fromPos, toPos, name = '') {
+            if (navigationRoute) map.removeLayer(navigationRoute);
+            if (navigationTargetMarker) map.removeLayer(navigationTargetMarker);
+
+            const pts = [[fromPos.y, fromPos.x], [toPos.y, toPos.x]];
+            navigationRoute = L.polyline(pts, { color: '#f39c12', weight: 3, opacity: 0.9 }).addTo(map);
+            drawNavigationTargetMarker(toPos, name);
+        }
+
+        // ================= 辅助函数（AP定位 / 控制状态 / 停车位管理） =================
+        function getAPPosition(mac) {
+            const currentFloor = floorSelector.value;
+            const floorAPs = CONFIG.AP_FINGERPRINT_DB[currentFloor] || [];
+            const apData = floorAPs.find(f => f.mac.toUpperCase() === mac.toUpperCase());
+            if (!apData) return null;
+            return { x: apData.pos[1], y: apData.pos[0] }; // stored as [y,x]
+        }
+
+        function getFloorText(value) {
+            if (value === '-2') return 'B2层';
+            if (value === '-1') return 'B1层';
+            return `${value}层`;
+        }
+
+        function startLocation() {
+            // 模拟定位：如果已采集AP，使用最强AP附近作为当前定位点；否则随机点
+            if (collectedAPs && collectedAPs.length > 0) {
+                const strongest = collectedAPs[0];
+                const pos = getAPPosition(strongest.mac) || { x: 75, y: 100 };
+                // add small jitter within 5 map-units to simulate实际位置偏差
+                currentLocation = { x: pos.x + (Math.random() - 0.5) * 8, y: pos.y + (Math.random() - 0.5) * 8, accuracy: 4 + Math.random() * 6 };
+            } else {
+                currentLocation = { x: CONFIG.MAP_UNITS.width / 2, y: CONFIG.MAP_UNITS.height / 2, accuracy: 8 };
+            }
+
+            // render user marker
+            if (userMarker) map.removeLayer(userMarker);
+            userMarker = L.circleMarker([currentLocation.y, currentLocation.x], { radius: 8, color: '#2ecc71', fillColor: '#2ecc71', fillOpacity: 0.9 }).addTo(map).bindPopup('当前定位');
+            map.setView([currentLocation.y, currentLocation.x]);
+            updateLocationInfo();
+            updateControlStatus();
+            showToast('定位完成（模拟数据）', 'success');
+        }
+
+        function resetLocation() {
+            currentLocation = null;
+            if (userMarker) { map.removeLayer(userMarker); userMarker = null; }
+            updateLocationInfo();
+            updateControlStatus();
+        }
+
+        function updateControlStatus() {
+            locateBtn.disabled = !(collectedAPs && collectedAPs.length > 0);
+            saveBtn.disabled = !currentLocation;
+        }
+
+        function renderParkingList() {
+            if (!parkingSpots || parkingSpots.length === 0) {
+                parkingList.innerHTML = '<li class="ap-item">暂无保存的车位</li>';
+                parkingCount.textContent = '0';
+                return;
+            }
+            parkingCount.textContent = parkingSpots.length.toString();
+            parkingList.innerHTML = parkingSpots.map(p => {
+                const active = activeParkingId === p.id ? 'parking-item active' : 'parking-item';
+                return `<li class="${active}" data-id="${p.id}">
+                    <div class="parking-info">
+                        <div class="parking-name">${p.parkName}</div>
+                        <div class="parking-desc">楼层：${getFloorText(p.floor)} &nbsp; 坐标：${p.x.toFixed(1)},${p.y.toFixed(1)} ${p.note ? ' &nbsp; ' + escapeHtml(p.note) : ''}</div>
+                    </div>
+                    <div class="parking-actions">
+                        <div class="parking-action-btn navigate" title="导航到该车位"><i class="fas fa-route"></i></div>
+                        <div class="parking-action-btn delete" title="删除车位"><i class="fas fa-trash"></i></div>
+                    </div>
+                </li>`; }).join('');
+        }
+
+        function renderParkingMarkers() {
+            Object.values(parkingMarkers).forEach(m => map.removeLayer(m));
+            parkingMarkers = {};
+            parkingSpots.forEach(p => {
+                if (p.floor !== floorSelector.value) return;
+                const m = L.marker([p.y, p.x], {
+                    icon: L.divIcon({
+                        html: `<div style="background:#fff;border:2px solid #3487ff;color:#3487ff;padding:4px 6px;border-radius:6px;font-size:12px">${escapeHtml(p.parkName)}</div>`,
+                        className: ''
+                    })
+                }).addTo(map).bindPopup(`<b>${p.parkName}</b><br>${escapeHtml(p.note || '')}`);
+                parkingMarkers[p.id] = m;
+            });
+        }
+
+        function loadParkingSpots() {
+            try {
+                const raw = localStorage.getItem('parkingSpots_v1');
+                parkingSpots = raw ? JSON.parse(raw) : [];
+            } catch (e) {
+                parkingSpots = [];
+            }
+            renderParkingList();
+            renderParkingMarkers();
+        }
+
+        function persistParkingSpots() {
+            localStorage.setItem('parkingSpots_v1', JSON.stringify(parkingSpots));
+        }
+
+        function saveParkingSpot() {
+            if (!currentLocation) { showToast('未定位，无法保存车位', 'error'); return; }
+            const note = parkingNoteInput.value.trim();
+            const id = generateUniqueId();
+            const idx = parkingSpots.length + 1;
+            const p = { id, x: currentLocation.x, y: currentLocation.y, floor: floorSelector.value, parkName: `车位-${idx}`, note };
+            parkingSpots.push(p);
+            persistParkingSpots();
+            renderParkingList();
+            renderParkingMarkers();
+            showToast('已保存车位', 'success');
+        }
+
+        function clearAllParkingSpots() {
+            if (!confirm('确定要清空所有已保存车位吗？')) return;
+            parkingSpots = [];
+            persistParkingSpots();
+            renderParkingList();
+            renderParkingMarkers();
+            showToast('已清空全部车位', 'success');
+        }
+
+        function deleteParkingSpot(id) {
+            parkingSpots = parkingSpots.filter(p => p.id !== id);
+            persistParkingSpots();
+            renderParkingList();
+            renderParkingMarkers();
+            showToast('已删除车位', 'success');
+        }
+
+        function generateUniqueId() {
+            return `id_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+        }
+
+        function clearAPMarkers(removeCollected = false) {
+            Object.values(apMarkers).forEach(m => map.removeLayer(m));
+            apMarkers = {};
+            if (removeCollected) {
+                collectedAPs = [];
+                updateAPList();
+            }
+        }
+
+        function centerMapToUser() {
+            if (currentLocation) map.setView([currentLocation.y, currentLocation.x]);
+            else showToast('未定位用户位置', 'warning');
+        }
+
+        // ================= 通用 UI / 工具函数 =================
+        function showToast(text, type = 'info') {
+            statusToast.textContent = text;
+            statusToast.style.background = type === 'error' ? 'rgba(231,76,60,0.95)' : (type === 'success' ? 'rgba(46,204,113,0.95)' : (type === 'warning' ? 'rgba(243,156,18,0.95)' : 'rgba(0,0,0,0.7)'));
+            statusToast.classList.add('show');
+            setTimeout(() => statusToast.classList.remove('show'), 2600);
+        }
+
+        function escapeHtml(s) {
+            if (!s) return '';
+            return s.replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; });
+        }
+
+        // ================= 动态障碍 API & 重规划 =================
+        function exposeDynamicAPIs() {
+            window.addDynamicObstacle = async (polygon, id) => {
+                const key = id || generateUniqueId();
+                dynamicObstacles[key] = polygon;
+                await buildOccupancyGrid(true);
+                showToast('已添加动态障碍并更新栅格', 'success');
+                if (lastNavigationRequest) replanCurrentNavigation();
+                return key;
+            };
+            window.removeDynamicObstacle = async (id) => {
+                if (dynamicObstacles[id]) {
+                    delete dynamicObstacles[id];
+                    await buildOccupancyGrid(true);
+                    showToast('已移除动态障碍并更新栅格', 'success');
+                    if (lastNavigationRequest) replanCurrentNavigation();
+                    return true;
+                }
+                return false;
+            };
+        }
+
+        async function replanCurrentNavigation() {
+            if (!lastNavigationRequest) return;
+            // small delay to avoid thrashing when many dynamic updates
+            setTimeout(() => navigateToTarget(lastNavigationRequest.type, lastNavigationRequest.id), 120);
+        }
+
+        // ================= 缩放比例显示（简单实现） =================
+        function initScaleControl() {
+            mapScale.style.display = 'block';
+            updateScale();
+        }
+        function updateScale() {
+            // compute pixel distance for 10 map units horizontally
+            const p1 = map.latLngToLayerPoint(L.latLng(0, 0));
+            const p2 = map.latLngToLayerPoint(L.latLng(0, 10)); // 10 map units in x
+            // However since our CRS.Simple treats coordinates as [y,x], latLngToLayerPoint mapping is linear
+            const pixelPer10 = Math.abs(p2.x - p1.x);
+            const pxPerUnit = pixelPer10 / 10;
+            mapScale.textContent = `比例: 1 单位 ≈ ${pxPerUnit.toFixed(1)} px`;
+            mapScale.setAttribute('aria-hidden', 'false');
+        }
+
+        // ================= 搜索与其他 =================
+        function searchTarget(q) {
+            // basic search: match parking names or AP names
+            const ql = q.toLowerCase();
+            const ap = collectedAPs.find(a => a.ssid.toLowerCase().includes(ql) || a.mac.toLowerCase().includes(ql));
+            if (ap) {
+                activeApMac = ap.mac;
+                const pos = getAPPosition(ap.mac);
+                if (pos) map.setView([pos.y, pos.x]);
+                updateAPList();
+                showToast(`搜索到AP: ${ap.ssid}`);
+                return;
+            }
+            const p = parkingSpots.find(pp => pp.parkName.toLowerCase().includes(ql) || (pp.note && pp.note.toLowerCase().includes(ql)));
+            if (p) {
+                map.setView([p.y, p.x]);
+                showToast(`搜索到车位: ${p.parkName}`);
+                return;
+            }
+            showToast('未找到匹配项', 'warning');
+        }
+
+        function toggleFullscreen() {
+            const el = document.documentElement;
+            if (!document.fullscreenElement) {
+                el.requestFullscreen?.();
+            } else {
+                document.exitFullscreen?.();
+            }
+        }
+
+        // expose some helpers for debugging
+        window._nav = {
+            occupancyGrid,
+            rebuild: () => buildOccupancyGrid(),
+            aStarSearch,
+            rdpSimplify,
+            catmullRomChain
+        };
+
+    </script>
+</body>
+</html>
